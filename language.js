@@ -1,5 +1,5 @@
 // ==========================
-// Language Flashcards App
+// Simple Language Flashcards with Quiz Mode
 // ==========================
 
 // --- Selectors ---
@@ -25,47 +25,89 @@ const mcChoices = document.getElementById("mcChoices");
 const studyModeBtn = document.getElementById("studyMode");
 const quizModeBtn = document.getElementById("quizMode");
 const resetStatsBtn = document.getElementById("resetStats");
+const control = document.getElementById("control");
 
 // --- State ---
-let cards = JSON.parse(localStorage.getItem("flashcards") || "[]");
-let stats = JSON.parse(localStorage.getItem("stats") || '{"total":0,"mastered":0,"correct":0,"streak":0}');
+let cards = [];
+let stats = { total: 0, mastered: 0, correct: 0, streak: 0 };
 let current = 0;
 let flipped = false;
-let mode = "study"; // 'study' or 'quiz'
+let mode = "study";
 
-// --- Functions ---
-function saveData() {
-  localStorage.setItem("flashcards", JSON.stringify(cards));
-  localStorage.setItem("stats", JSON.stringify(stats));
-}
+// --- Predefined Quiz Questions ---
+const quizQuestions = [
+  {
+    question: "What is 'Hello' in French?",
+    options: ["Hola", "Bonjour", "Ciao", "Hallo"],
+    answer: "Bonjour"
+  },
+  {
+    question: "What is 'Thank you' in Spanish?",
+    options: ["Merci", "Gracias", "Danke", "Grazie"],
+    answer: "Gracias"
+  },
+  {
+    question: "What is 'Yes' in German?",
+    options: ["Oui", "Ja", "Hai", "Sí"],
+    answer: "Ja"
+  },
+  {
+    question: "What is 'Goodbye' in Italian?",
+    options: ["Ciao", "Adiós", "Au revoir", "Arrivederci"],
+    answer: "Arrivederci"
+  }
+];
+let quizIndex = 0;
+let quizScore = 0;
 
+// --- Core Functions ---
 function renderStats() {
-  statTotal.textContent = cards.length;
+  stats.total = cards.length;
+  statTotal.textContent = stats.total;
   statMastered.textContent = stats.mastered;
   statCorrect.textContent = stats.correct;
   statStreak.textContent = stats.streak;
 }
 
 function renderCard() {
+  // ✅ If we are in quiz mode, don't show flashcards at all
+  if (mode === "quiz") {
+    frontText.parentElement.parentElement.style.display = "none";
+    flipBtn.style.display = "none";
+    control.style.display = "none";
+    cardMeta.textContent = "";
+    startQuiz();
+    return;
+  }else if (mode === "study") {
+    frontText.parentElement.parentElement.style.display = "block";
+    control.style.display = "flex";
+  }
+
+  // ✅ Only show “No cards yet” in study mode
   if (cards.length === 0) {
     frontText.textContent = "No cards yet";
-    backText.textContent = "Add new words in the sidebar.";
+    backText.textContent = "Add new words below.";
     cardMeta.textContent = "0 / 0";
+    flipBtn.style.display = "inline-block";
     return;
   }
 
+  // Normal study mode rendering
   const cardData = cards[current];
   frontText.textContent = cardData.term;
   backText.textContent = cardData.def;
   cardMeta.textContent = `${current + 1} / ${cards.length}`;
   flipped = false;
   card.classList.remove("flipped");
-
   updateProgress();
-  if (mode === "quiz") generateQuiz();
 }
 
 function updateProgress() {
+  if (cards.length === 0) {
+    progressFill.style.width = "0%";
+    progressLabel.textContent = "0%";
+    return;
+  }
   const percent = ((current + 1) / cards.length) * 100;
   progressFill.style.width = `${percent}%`;
   progressLabel.textContent = `${Math.round(percent)}%`;
@@ -86,11 +128,9 @@ function renderList() {
 
 function deleteCard(index) {
   cards.splice(index, 1);
-  stats.total = cards.length;
-  saveData();
+  if (current >= cards.length) current = cards.length - 1;
   renderList();
   renderStats();
-  if (current >= cards.length) current = cards.length - 1;
   renderCard();
 }
 
@@ -101,7 +141,6 @@ function addCard() {
   cards.push({ term, def, correct: 0 });
   termIn.value = "";
   defIn.value = "";
-  saveData();
   renderList();
   renderStats();
   renderCard();
@@ -120,7 +159,7 @@ function prevCard() {
 }
 
 function flipCard() {
-  if (cards.length === 0) return;
+  if (cards.length === 0 || mode === "quiz") return;
   flipped = !flipped;
   card.classList.toggle("flipped", flipped);
 }
@@ -128,11 +167,10 @@ function flipCard() {
 function resetStats() {
   if (!confirm("Reset progress and stats?")) return;
   stats = { total: cards.length, mastered: 0, correct: 0, streak: 0 };
-  saveData();
   renderStats();
 }
 
-// --- Quiz Functions ---
+// --- Mode Switching ---
 function setMode(newMode) {
   mode = newMode;
   quizArea.style.display = mode === "quiz" ? "block" : "none";
@@ -141,44 +179,49 @@ function setMode(newMode) {
   renderCard();
 }
 
-function generateQuiz() {
-  if (cards.length < 2) {
-    mcChoices.innerHTML = `<p>Add at least 2 cards to use quiz mode.</p>`;
+// --- Quiz System ---
+function startQuiz() {
+  if (quizIndex >= quizQuestions.length) {
+    showQuizResult();
     return;
   }
 
-  const correctCard = cards[current];
-  const options = [correctCard.def];
-  while (options.length < 4) {
-    const r = cards[Math.floor(Math.random() * cards.length)].def;
-    if (!options.includes(r)) options.push(r);
-  }
-  options.sort(() => Math.random() - 0.5);
-
-  mcChoices.innerHTML = "";
-  options.forEach(opt => {
+  const q = quizQuestions[quizIndex];
+  mcChoices.innerHTML = `<h4>${q.question}</h4>`;
+  q.options.forEach(opt => {
     const div = document.createElement("div");
     div.className = "choice";
     div.textContent = opt;
-    div.onclick = () => checkAnswer(opt === correctCard.def, div);
+    div.onclick = () => selectAnswer(opt, q.answer);
     mcChoices.appendChild(div);
   });
 }
 
-function checkAnswer(isCorrect, element) {
-  if (isCorrect) {
-    element.classList.add("correct");
-    stats.correct++;
-    stats.streak++;
-    if (cards[current].correct < 1) stats.mastered++;
-    cards[current].correct++;
-  } else {
-    element.classList.add("wrong");
-    stats.streak = 0;
-  }
-  saveData();
-  renderStats();
-  setTimeout(nextCard, 700);
+function selectAnswer(selected, correct) {
+  const options = document.querySelectorAll(".choice");
+  options.forEach(o => (o.onclick = null));
+  options.forEach(o => {
+    if (o.textContent === correct) o.classList.add("correct");
+    if (o.textContent === selected && selected !== correct)
+      o.classList.add("wrong");
+  });
+  if (selected === correct) quizScore++;
+  quizIndex++;
+  setTimeout(startQuiz, 1000);
+}
+
+function showQuizResult() {
+  mcChoices.innerHTML = `
+    <h3>Quiz Completed!</h3>
+    <p>You got <b>${quizScore}</b> out of <b>${quizQuestions.length}</b> correct.</p>
+    <button class="btn" onclick="restartQuiz()">Restart Quiz</button>
+  `;
+}
+
+function restartQuiz() {
+  quizIndex = 0;
+  quizScore = 0;
+  startQuiz();
 }
 
 // --- Events ---
@@ -192,5 +235,4 @@ quizModeBtn.onclick = () => setMode("quiz");
 
 // --- Initialize ---
 renderStats();
-renderList();
 renderCard();
